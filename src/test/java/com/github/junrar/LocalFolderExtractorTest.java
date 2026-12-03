@@ -1,6 +1,9 @@
 package com.github.junrar;
 
 import com.github.junrar.rarfile.FileHeader;
+import org.apache.commons.io.FileUtils;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
@@ -12,6 +15,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class LocalFolderExtractorTest {
+    private static File tempFolder;
+
+    @BeforeAll
+    public static void setupFunctionalTests() throws IOException {
+        tempFolder = TestCommons.createTempDir();
+    }
+
+    @AfterAll
+    public static void tearDownFunctionalTests() throws IOException {
+        FileUtils.deleteDirectory(tempFolder);
+    }
 
     @Test
     public void rarWithDirectoriesOutsideTarget_ShouldThrowException() throws IOException {
@@ -55,4 +69,42 @@ public class LocalFolderExtractorTest {
             .containsIgnoringCase(expectedInvalidPath.toString());
     }
 
+    @Test
+    public void rarWithFileOutsideTarget_ShouldThrowException2() throws Exception {
+        File file = TestCommons.writeResourceToFolder(tempFolder, "parent-dir.rar");
+        LocalFolderExtractor localFolderExtractor = new LocalFolderExtractor(tempFolder);
+
+        try (Archive archive = new Archive(file)) {
+            FileHeader fileHeader = archive.nextFileHeader();
+
+            File expectedInvalidPath = new File(tempFolder.getParentFile().getParentFile(), "tmp");
+            Throwable thrown = catchThrowable(() -> localFolderExtractor.extract(archive, fileHeader));
+
+            assertThat(thrown).isInstanceOf(IllegalStateException.class);
+            assertThat(thrown.getMessage())
+                .containsIgnoringCase("Rar contains file with invalid path")
+                .containsIgnoringCase(expectedInvalidPath.toString());
+        }
+    }
+
+    @Test
+    public void rarWithBackslashTraversal_ShouldNotWriteOutsideDestination() throws Exception {
+        File root = TestCommons.createTempDir();
+        try {
+            // parent-dir.rar contains a single entry named "..\..\tmp\existing-file"
+            File rar = TestCommons.writeResourceToFolder(root, "parent-dir.rar");
+            File destination = new File(new File(root, "a"), "b");
+            assertThat(destination.mkdirs()).isTrue();
+            File escapedFile = new File(new File(root, "tmp"), "existing-file");
+
+            Throwable thrown = catchThrowable(() -> Junrar.extract(rar, destination));
+
+            assertThat(thrown).isInstanceOf(IllegalStateException.class);
+            assertThat(thrown.getMessage()).containsIgnoringCase("Rar contains file with invalid path");
+            assertThat(escapedFile).doesNotExist();
+            assertThat(new File(root, "tmp")).doesNotExist();
+        } finally {
+            FileUtils.deleteDirectory(root);
+        }
+    }
 }
